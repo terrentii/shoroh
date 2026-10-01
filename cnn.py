@@ -7,7 +7,7 @@ import torch
 import matplotlib.pyplot as plt
 from torch import nn
 
-from simulator import ИСКАЖЕНИЯ, ОТВОДОВ, СЦЕНАРИИ, исказить, ber_приёмника, канал_из_их, mmse, принять, qpsk_демод, qpsk_мод, q_теория
+from simulator import ИСКАЖЕНИЯ, ОТВОДОВ, СЦЕНАРИИ, dfe, исказить, ber_приёмника, канал_из_их, mmse, принять, qpsk_демод, qpsk_мод, q_теория
 
 устройство = "cuda" if torch.cuda.is_available() else "cpu"
 ЗАДЕРЖКА = ОТВОДОВ // 4
@@ -95,10 +95,10 @@ def ber_cnn(модель, канал, искажение, EbN0_дб, симво�
     return (решения.cpu().numpy() != биты).mean()
 
 
-def ber_mmse_сытый(канал, искажение, EbN0_дб, символов=2**18):
+def ber_сытый(эквалайзер, канал, искажение, EbN0_дб, символов=2**18):
     биты = np.random.randint(0, 2, 2 * (ОБУЧЕНИЕ_MMSE + символов))
     символы_ = qpsk_мод(биты)
-    выровнено = mmse(принять(символы_, EbN0_дб, 2, канал, искажение, 2000), символы_[:ОБУЧЕНИЕ_MMSE])
+    выровнено = эквалайзер(принять(символы_, EbN0_дб, 2, канал, искажение, 2000), символы_[:ОБУЧЕНИЕ_MMSE])
     return np.mean(qpsk_демод(выровнено)[2 * ОБУЧЕНИЕ_MMSE :] != биты[2 * ОБУЧЕНИЕ_MMSE :])
 
 
@@ -110,12 +110,13 @@ def сравнить(название, метка, искажение):
     torch.save(модель.state_dict(), f"models/{название}.pt")
     кривые = {
         "QPSK, CNN": [ber_cnn(модель, канал, искажение, дб) for дб in ШКАЛА_ДБ],
-        "QPSK, MMSE (65536 символов обучения)": [ber_mmse_сытый(канал, искажение, дб) for дб in ШКАЛА_ДБ],
+        "QPSK, MMSE (65536 символов обучения)": [ber_сытый(mmse, канал, искажение, дб) for дб in ШКАЛА_ДБ],
         "OFDM, пилоты": [ber_приёмника("OFDM, пилоты", дб, канал, искажение) for дб in ШКАЛА_ДБ],
+        "QPSK, DFE": [ber_сытый(dfe, канал, искажение, дб) for дб in ШКАЛА_ДБ],
     }
     plt.figure(figsize=(8, 5))
     plt.semilogy(ШКАЛА_ДБ, q_теория(10 ** (ШКАЛА_ДБ / 10)), "k--", lw=1, label="AWGN, теория")
-    for (подпись, точки), стиль in zip(кривые.items(), ("o-", "o--", "s-")):
+    for (подпись, точки), стиль in zip(кривые.items(), ("o-", "o--", "s-", "^--")):
         plt.semilogy(ШКАЛА_ДБ, np.maximum(точки, 1e-6), стиль, label=подпись)
         print(f"  {подпись}: {[f'{т:.2g}' for т in точки]}", flush=True)
     plt.ylim(1e-6, 1)
@@ -128,6 +129,19 @@ def сравнить(название, метка, искажение):
     plt.close()
     Path("results").mkdir(exist_ok=True)
     Path(f"results/{название}.json").write_text(json.dumps({к: [float(т) for т in в] for к, в in кривые.items()}, ensure_ascii=False))
+
+
+def добавить_dfe():
+    for название, (метка, искажение, *_) in {**СЦЕНАРИИ, **СЕРИЯ}.items():
+        файл = Path(f"results/{название}.json")
+        if not файл.exists():
+            continue
+        кривые = json.loads(файл.read_text())
+        if "QPSK, DFE" not in кривые:
+            канал = канал_из_их(np.load(f"channels/{метка}.npy"), 192000, 2000)
+            кривые["QPSK, DFE"] = [float(ber_сытый(dfe, канал, искажение, дб)) for дб in ШКАЛА_ДБ]
+            файл.write_text(json.dumps(кривые, ensure_ascii=False))
+        print(название, [f"{т:.2g}" for т in кривые["QPSK, DFE"]], flush=True)
 
 
 def сигнал_искажение(искажение, сигнал):
@@ -146,32 +160,37 @@ def нужный_snr(точки, цель=1e-3):
     return ШКАЛА_ДБ[i - 1] + (np.log10(цель) - lg[i - 1]) / (lg[i] - lg[i - 1]) * (ШКАЛА_ДБ[i] - ШКАЛА_ДБ[i - 1])
 
 
+ПРИЁМНИКИ = {"CNN": "QPSK, CNN", "DFE": "QPSK, DFE", "MMSE": "QPSK, MMSE (65536 символов обучения)", "OFDM": "OFDM, пилоты"}
+
+
+def нужные(название):
+    кривые = json.loads(Path(f"results/{название}.json").read_text())
+    return {имя: нужный_snr(кривые[ключ]) for имя, ключ in ПРИЁМНИКИ.items()}
+
+
 def график_серии():
     qpsk = qpsk_мод(np.random.randint(0, 2, 2**17))
-    print("| сценарий | 3-я гармоника синуса, дБ | SDR QPSK, дБ | CNN | MMSE | OFDM, пилоты | выигрыш CNN над MMSE, дБ |")
-    print("|---|---|---|---|---|---|---|")
+    print("| сценарий | SDR QPSK, дБ | CNN | DFE | MMSE | OFDM, пилоты | выигрыш CNN над DFE | над MMSE |")
+    print("|---|---|---|---|---|---|---|---|")
+    н = нужные("без искажений")
+    print(f"| без искажений | ∞ | {н['CNN']:.1f} | {н['DFE']:.1f} | {н['MMSE']:.1f} | {н['OFDM']:.1f} | {н['DFE'] - н['CNN']:.1f} | {н['MMSE'] - н['CNN']:.1f} |")
     _, ось = plt.subplots(figsize=(8, 5))
     for семейство, маркер in (("TS", "o"), ("RAT", "s")):
         точки = []
-        for название, (_, искажение, гармоника) in СЕРИЯ.items():
+        for название, (_, искажение, _) in СЕРИЯ.items():
             if not название.startswith(семейство):
                 continue
-            кривые = json.loads(Path(f"results/{название}.json").read_text())
-            нужно = [нужный_snr(кривые[к]) for к in кривые]
-            sdr = сигнал_искажение(искажение, qpsk)
-            точки.append((sdr, *нужно))
-            print(f"| {название} | {гармоника} | {sdr:.1f} | {нужно[0]:.1f} | {нужно[1]:.1f} | {нужно[2]:.1f} | {нужно[1] - нужно[0]:.1f} |")
+            н, sdr = нужные(название), сигнал_искажение(искажение, qpsk)
+            точки.append((sdr, н["DFE"] - н["CNN"], н["MMSE"] - н["CNN"], н["OFDM"] - н["CNN"]))
+            print(f"| {название} | {sdr:.1f} | {н['CNN']:.1f} | {н['DFE']:.1f} | {н['MMSE']:.1f} | {н['OFDM']:.1f} | {н['DFE'] - н['CNN']:.1f} | {н['MMSE'] - н['CNN']:.1f} |")
         точки = np.array(точки)
-        ось.plot(точки[:, 0], точки[:, 2] - точки[:, 1], маркер + "-", label=f"{семейство}: выигрыш CNN над MMSE")
-        ось.plot(точки[:, 0], точки[:, 3] - точки[:, 1], маркер + ":", label=f"{семейство}: выигрыш CNN над OFDM")
-    чистый = json.loads(Path("results/без искажений.json").read_text())
-    нужно = [нужный_snr(чистый[к]) for к in чистый]
-    print(f"| без искажений | — | ∞ | {нужно[0]:.1f} | {нужно[1]:.1f} | {нужно[2]:.1f} | {нужно[1] - нужно[0]:.1f} |")
+        for столбец, стиль, кто in ((1, "-", "DFE"), (2, "--", "MMSE"), (3, ":", "OFDM")):
+            ось.plot(точки[:, 0], точки[:, столбец], маркер + стиль, label=f"{семейство}: выигрыш CNN над {кто}")
     ось.axhline(0, color="k", lw=0.8)
     ось.invert_xaxis()
-    ось.set(xlabel="сигнал/искажения для QPSK, дБ (правее — сильнее нелинейность)", ylabel="выигрыш по Eb/N0 при BER 10⁻³, дБ", title="Чем сильнее нелинейность, тем больше выигрывает CNN")
+    ось.set(xlabel="сигнал/искажения для QPSK, дБ (правее — сильнее нелинейность)", ylabel="выигрыш по Eb/N0 при BER 10⁻³, дБ", title="Выигрыш CNN над классическими приёмниками")
     ось.grid(alpha=0.3)
-    ось.legend()
+    ось.legend(fontsize=8)
     plt.tight_layout()
     plt.savefig("figures/cnn_серия.png", dpi=150)
 
@@ -179,7 +198,10 @@ def график_серии():
 if __name__ == "__main__":
     torch.manual_seed(0)
     np.random.seed(0)
-    if sys.argv[1:] == ["серия"]:
+    if sys.argv[1:] == ["dfe"]:
+        добавить_dfe()
+        график_серии()
+    elif sys.argv[1:] == ["серия"]:
         for название, (метка, искажение, _) in СЕРИЯ.items():
             if not Path(f"results/{название}.json").exists():
                 сравнить(название, метка, искажение)
