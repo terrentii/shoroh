@@ -7,7 +7,7 @@ import torch
 import matplotlib.pyplot as plt
 from torch import nn
 
-from simulator import ИСКАЖЕНИЯ, ОТВОДОВ, СЦЕНАРИИ, dfe, исказить, ber_приёмника, канал_из_их, mmse, принять, qpsk_демод, qpsk_мод, q_теория
+from simulator import ИСКАЖЕНИЯ, ОТВОДОВ, ПЕРЕДИСКРЕТИЗАЦИЯ, ПОЛОСА, СЦЕНАРИИ, dfe, исказить, ber_приёмника, канал_из_их, mmse, принять, qpsk_демод, qpsk_мод, q_теория
 
 устройство = "cuda" if torch.cuda.is_available() else "cpu"
 ЗАДЕРЖКА = ОТВОДОВ // 4
@@ -49,6 +49,39 @@ def поток(канал, искажение, EbN0_дб, символов):
     return дополнено, биты.reshape(-1, 2)
 
 
+def исказить_gpu(сигнал, насыщение, плавность, несущая):
+    n, во_сколько = сигнал.numel(), ПЕРЕДИСКРЕТИЗАЦИЯ
+    спектр = torch.fft.fft(сигнал)
+    широкий = torch.zeros(n * во_сколько, dtype=сигнал.dtype, device=устройство)
+    широкий[: n // 2] = спектр[: n // 2]
+    широкий[n // 2 - n :] = спектр[n // 2 :]
+    отсчёты = torch.arange(n * во_сколько, device=устройство, dtype=torch.float64)
+    фаза = 2 * np.pi * (отсчёты * несущая % (ПОЛОСА * во_сколько)) / (ПОЛОСА * во_сколько)
+    сдвиг = torch.polar(torch.ones_like(фаза), фаза).to(сигнал.dtype)
+    звук = (torch.fft.ifft(широкий) * во_сколько * сдвиг).real
+    звук = звук / torch.sqrt(2 * torch.mean(звук**2))
+    звук = звук / (1 + (звук / насыщение).abs() ** (2 * плавность)) ** (1 / (2 * плавность))
+    спектр = torch.fft.fft(звук * сдвиг.conj())
+    обратно = torch.fft.ifft(torch.cat([спектр[: n // 2], спектр[n // 2 - n :]])) / во_сколько
+    return обратно / torch.sqrt(torch.mean(обратно.abs() ** 2))
+
+
+def поток_gpu(канал, искажение, EbN0_дб, символов):
+    биты = torch.randint(0, 2, (символов, 2), device=устройство)
+    пары = (2 * биты - 1).float()
+    сигнал = torch.complex(пары[:, 0], пары[:, 1]) / np.sqrt(2)
+    if искажение:
+        сигнал = исказить_gpu(сигнал, *ИСКАЖЕНИЯ[искажение], 2000)
+    if канал.numel() > 1:
+        длина = символов + канал.numel() - 1
+        сигнал = torch.fft.ifft(torch.fft.fft(сигнал, длина) * torch.fft.fft(канал, длина))[:символов]
+    шум = torch.complex(torch.randn(символов, device=устройство), torch.randn(символов, device=устройство))
+    сигнал = сигнал + np.sqrt(1 / (4 * 10 ** (EbN0_дб / 10))) * шум
+    нули = lambda k: torch.zeros(k, dtype=сигнал.dtype, device=устройство)
+    дополнено = torch.cat([нули(ОТВОДОВ - 1 - ЗАДЕРЖКА), сигнал, нули(ЗАДЕРЖКА)])
+    return torch.stack([дополнено.real, дополнено.imag]), биты.float()
+
+
 def на_gpu(дополнено):
     return torch.tensor(np.stack([дополнено.real, дополнено.imag]), dtype=torch.float32, device=устройство)
 
@@ -58,12 +91,13 @@ def окна(сигнал, начала):
 
 
 def датасет(канал, искажение, диапазон_дб):
+    канал = torch.as_tensor(канал, dtype=torch.complex64, device=устройство)
     сигналы, цели, начала = [], [], []
     for номер in range(ПОТОКОВ):
-        дополнено, биты = поток(канал, искажение, np.random.uniform(*диапазон_дб), СИМВОЛОВ)
+        сигнал, биты = поток_gpu(канал, искажение, np.random.uniform(*диапазон_дб), СИМВОЛОВ)
         сдвиг = sum(с.shape[1] for с in сигналы)
-        сигналы.append(на_gpu(дополнено))
-        цели.append(torch.tensor(биты, dtype=torch.float32, device=устройство))
+        сигналы.append(сигнал)
+        цели.append(биты)
         начала.append(сдвиг + torch.arange(СИМВОЛОВ, device=устройство))
     return torch.cat(сигналы, 1), torch.cat(цели), torch.cat(начала)
 

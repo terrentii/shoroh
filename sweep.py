@@ -34,21 +34,32 @@ def частота_pipewire(значение):
     subprocess.run(["pw-metadata", "-n", "settings", "0", "clock.force-rate", str(значение)], capture_output=True)
 
 
-def записать(внешний, вход=0):
+def сыграть_и_записать(сигнал, вход=0):
     import sounddevice as sd
 
     sd.default.device = УСТРОЙСТВО
     частота_pipewire(ЧАСТОТА)
     sd.sleep(1000)
     try:
-        if внешний:
-            wavfile.write("sweep_48k.wav", 48000, (свип(48000) * 32767).astype(np.int16))
-            print(f"Пишу {ВНЕШНЯЯ_ЗАПИСЬ} с: включи sweep_48k.wav на устройстве", flush=True)
-            запись = sd.rec(ВНЕШНЯЯ_ЗАПИСЬ * ЧАСТОТА, ЧАСТОТА, channels=2, blocking=True)
-        else:
-            тишина = np.zeros(ТИШИНА * ЧАСТОТА, np.float32)
-            сигнал = np.concatenate([тишина, свип(ЧАСТОТА), np.zeros(ХВОСТ_ЗАПИСИ * ЧАСТОТА, np.float32)])
-            запись = sd.playrec(np.column_stack([сигнал, сигнал]), ЧАСТОТА, channels=2, blocking=True)
+        запись = sd.playrec(np.column_stack([сигнал, сигнал]), ЧАСТОТА, channels=2, blocking=True)
+    finally:
+        частота_pipewire(0)
+    return запись[:, вход]
+
+
+def записать(внешний, вход=0):
+    if not внешний:
+        тишина = np.zeros(ТИШИНА * ЧАСТОТА, np.float32)
+        return сыграть_и_записать(np.concatenate([тишина, свип(ЧАСТОТА), np.zeros(ХВОСТ_ЗАПИСИ * ЧАСТОТА, np.float32)]), вход)
+    import sounddevice as sd
+
+    sd.default.device = УСТРОЙСТВО
+    частота_pipewire(ЧАСТОТА)
+    sd.sleep(1000)
+    try:
+        wavfile.write("sweep_48k.wav", 48000, (свип(48000) * 32767).astype(np.int16))
+        print(f"Пишу {ВНЕШНЯЯ_ЗАПИСЬ} с: включи sweep_48k.wav на устройстве", flush=True)
+        запись = sd.rec(ВНЕШНЯЯ_ЗАПИСЬ * ЧАСТОТА, ЧАСТОТА, channels=2, blocking=True)
     finally:
         частота_pipewire(0)
     return запись[:, вход]
