@@ -1,9 +1,11 @@
 """«Шорох» — приложение для ПК: шёпот текстом через звук, похожий на шум.
 
-Запуск: nix-shell --run 'python app.py'
+Запуск: значок «Шорох» в меню (после desktop/install.sh) или nix-shell --run 'python app.py'
 """
 
 import asyncio
+import ctypes.util
+import os
 import queue
 import threading
 import time
@@ -12,6 +14,25 @@ import numpy as np
 import flet as ft
 
 import shoroh
+
+
+def _искать_portaudio_в_ld_library_path():
+    """NixOS: без gcc/ld в PATH find_library не смотрит в LD_LIBRARY_PATH, и sounddevice не находит PortAudio.
+    Подсказываем путь сами — до первого импорта sounddevice."""
+    исходный = ctypes.util.find_library
+
+    def найти(имя):
+        путь = исходный(имя)
+        if путь is None and имя == "portaudio":
+            for папка in filter(None, os.environ.get("LD_LIBRARY_PATH", "").split(":")):
+                if os.path.exists(кандидат := os.path.join(папка, "libportaudio.so.2")):
+                    return кандидат
+        return путь
+
+    ctypes.util.find_library = найти
+
+
+_искать_portaudio_в_ld_library_path()
 
 ЧАСТОТА = shoroh.ЧАСТОТА
 БУФЕР_С = 60
@@ -136,7 +157,9 @@ class Эфир:
 
 МЯГКО = ft.AnimationCurve.EASE_IN_OUT_SINE
 ВЫЕЗД = ft.AnimationCurve.EASE_OUT_CUBIC
-СТОРОНА = 600
+ШИРИНА_ОКНА, ВЫСОТА_ОКНА = 800, 600  # 4:3
+МИН_ШИРИНА, МИН_ВЫСОТА = 640, 480
+ВЫСОТА_ПОЛОСЫ = 26
 
 # палитра: белый, переходящий в нежно-голубой
 ФОН_ВЕРХ, ФОН_НИЗ = "#FFFFFF", "#EDF4FF"
@@ -235,6 +258,58 @@ class Шар:
         гнездо.content.scale, гнездо.content.opacity = 2.0, 0
 
 
+class КнопкаОкна:
+    """Кнопка окна в стиле шара: бледный кружок, при наведении растёт, наливается цветом и показывает значок."""
+
+    РАЗМЕР = 15
+
+    def __init__(self, значок, действие, подсказка, опасная=False):
+        self._цвет = ОШИБКА if опасная else ГОЛУБОЙ
+        self._иконка = ft.Icon(значок, size=10, color="#FFFFFF")
+        self._значок = ft.Container(self._иконка, opacity=0, animate_opacity=ft.Animation(150, ft.AnimationCurve.EASE_OUT), alignment=ft.Alignment.CENTER)
+        self.вид = ft.Container(
+            width=self.РАЗМЕР, height=self.РАЗМЕР, shape=ft.BoxShape.CIRCLE, alignment=ft.Alignment.CENTER,
+            bgcolor=ДЫМКА, border=ft.Border.all(1, КАЙМА), content=self._значок, tooltip=подсказка,
+            scale=1, animate=ft.Animation(200, ft.AnimationCurve.EASE_OUT),
+            animate_scale=ft.Animation(260, ft.AnimationCurve.EASE_OUT_BACK),
+            on_click=действие, on_hover=self._наведение,
+        )
+
+    def значок(self, имя):
+        self._иконка.icon = имя
+
+    def _наведение(self, событие):
+        внутри = событие.data in (True, "true")
+        self.вид.bgcolor = self._цвет if внутри else ДЫМКА
+        self.вид.border = ft.Border.all(1, self._цвет if внутри else КАЙМА)
+        self.вид.scale = 1.3 if внутри else 1
+        self._значок.opacity = 1 if внутри else 0
+        self.вид.update()
+
+
+def ручки_масштаба(page):
+    """Невидимые полоски по краям и уголки: без системной рамки окно тянется за них (пропорцию 4:3 держит aspect_ratio)."""
+    к, у = 6, 16  # толщина края, размер угла
+    E, C = ft.WindowResizeEdge, ft.MouseCursor
+    места = [
+        (E.TOP, C.RESIZE_UP_DOWN, dict(top=0, left=у, right=у, height=к)),
+        (E.BOTTOM, C.RESIZE_UP_DOWN, dict(bottom=0, left=у, right=у, height=к)),
+        (E.LEFT, C.RESIZE_LEFT_RIGHT, dict(left=0, top=у, bottom=у, width=к)),
+        (E.RIGHT, C.RESIZE_LEFT_RIGHT, dict(right=0, top=у, bottom=у, width=к)),
+        (E.TOP_LEFT, C.RESIZE_UP_LEFT_DOWN_RIGHT, dict(top=0, left=0, width=у, height=у)),
+        (E.BOTTOM_RIGHT, C.RESIZE_UP_LEFT_DOWN_RIGHT, dict(bottom=0, right=0, width=у, height=у)),
+        (E.TOP_RIGHT, C.RESIZE_UP_RIGHT_DOWN_LEFT, dict(top=0, right=0, width=у, height=у)),
+        (E.BOTTOM_LEFT, C.RESIZE_UP_RIGHT_DOWN_LEFT, dict(bottom=0, left=0, width=у, height=у)),
+    ]
+    return [
+        ft.GestureDetector(
+            content=ft.Container(bgcolor=ft.Colors.TRANSPARENT), mouse_cursor=курсор,
+            on_pan_start=lambda _, край=край: page.run_task(page.window.start_resizing, край), **где,
+        )
+        for край, курсор, где in места
+    ]
+
+
 def карточка(время, текст):
     return ft.Container(
         content=ft.Row(
@@ -253,10 +328,12 @@ def карточка(время, текст):
 
 def main(page: ft.Page):
     page.title = "Шорох"
-    # квадрат: min = max = сторона (resizable=False до размера не даёт окну его принять)
-    page.window.width = page.window.height = СТОРОНА
-    page.window.min_width = page.window.max_width = СТОРОНА
-    page.window.min_height = page.window.max_height = СТОРОНА
+    # без системного заголовка, пропорция 4:3 при любом масштабе
+    page.window.title_bar_hidden = True
+    page.window.title_bar_buttons_hidden = True
+    page.window.width, page.window.height = ШИРИНА_ОКНА, ВЫСОТА_ОКНА
+    page.window.min_width, page.window.min_height = МИН_ШИРИНА, МИН_ВЫСОТА
+    page.window.aspect_ratio = ШИРИНА_ОКНА / ВЫСОТА_ОКНА
     page.theme_mode = ft.ThemeMode.LIGHT
     page.theme = ft.Theme(color_scheme_seed=ГОЛУБОЙ)
     page.bgcolor = ФОН_ВЕРХ
@@ -403,26 +480,70 @@ def main(page: ft.Page):
     )
     подписи["приём"].opacity = 0.4
 
-    левая = ft.Column(
+    # --- своя полоса окна: название, место, за которое таскать, и кнопки
+    def закрыть(_=None):
+        эфир.замолчать()
+        page.run_task(page.window.close)
+
+    def свернуть(_=None):
+        # сначала сброс: после восстановления окна флаг мог остаться True, и повторное «свернуть» не сработало бы
+        page.window.minimized = False
+        page.update()
+        page.window.minimized = True
+        page.update()
+
+    def во_весь_экран(_=None):
+        page.window.full_screen = not page.window.full_screen
+        кнопка_экрана.значок(ft.Icons.CLOSE_FULLSCREEN_ROUNDED if page.window.full_screen else ft.Icons.OPEN_IN_FULL_ROUNDED)
+        page.update()
+
+    кнопка_экрана = КнопкаОкна(ft.Icons.OPEN_IN_FULL_ROUNDED, во_весь_экран, "во весь экран")
+    полоса_окна = ft.Row(
         [
-            ft.Text("шорох", size=15, weight=ft.FontWeight.W_300, color=ГОЛУБОЙ, style=ft.TextStyle(letter_spacing=8)),
-            ft.Container(expand=True),
-            шар.вид,
-            ft.Container(статус, height=18, alignment=ft.Alignment.CENTER),
-            ft.Container(expand=True),
+            ft.WindowDragArea(
+                ft.Container(
+                    ft.Text("шорох", size=13, weight=ft.FontWeight.W_300, color=ГОЛУБОЙ, style=ft.TextStyle(letter_spacing=8)),
+                    alignment=ft.Alignment.CENTER_LEFT, height=ВЫСОТА_ПОЛОСЫ,
+                ),
+                maximizable=False, expand=True,
+            ),
+            ft.Row(
+                [КнопкаОкна(ft.Icons.REMOVE_ROUNDED, свернуть, "свернуть").вид, кнопка_экрана.вид, КнопкаОкна(ft.Icons.CLOSE_ROUNDED, закрыть, "закрыть", опасная=True).вид],
+                spacing=9,
+            ),
         ],
-        width=Шар.РАЗМЕР, horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=8,
+        height=ВЫСОТА_ПОЛОСЫ,
+    )
+
+    левая = ft.Column(
+        [ft.Container(expand=True), шар.вид, ft.Container(статус, height=18, alignment=ft.Alignment.CENTER), ft.Container(expand=True)],
+        expand=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=8,
     )
     правая = ft.Column(
         [ft.Row([переключатель], alignment=ft.MainAxisAlignment.CENTER), панели, ft.Row([ключ, чип_полосы], spacing=8)],
         expand=True, spacing=16,
     )
     page.add(
-        ft.Container(
+        ft.Stack(
+            [
+                ft.Container(
+                    expand=True,
+                    gradient=ft.LinearGradient(begin=ft.Alignment.TOP_LEFT, end=ft.Alignment.BOTTOM_RIGHT, colors=[ФОН_ВЕРХ, ФОН_НИЗ]),
+                    padding=ft.Padding.only(left=28, right=18, top=12, bottom=28),
+                    content=ft.Column(
+                        [
+                            полоса_окна,
+                            ft.Container(
+                                ft.Row([левая, правая], spacing=24, expand=True, vertical_alignment=ft.CrossAxisAlignment.STRETCH),
+                                padding=ft.Padding.only(right=10), expand=True,
+                            ),
+                        ],
+                        spacing=8, expand=True,
+                    ),
+                ),
+                *ручки_масштаба(page),
+            ],
             expand=True,
-            gradient=ft.LinearGradient(begin=ft.Alignment.TOP_LEFT, end=ft.Alignment.BOTTOM_RIGHT, colors=[ФОН_ВЕРХ, ФОН_НИЗ]),
-            padding=28,
-            content=ft.Row([левая, правая], spacing=24, expand=True, vertical_alignment=ft.CrossAxisAlignment.STRETCH),
         )
     )
 
@@ -490,8 +611,19 @@ def main(page: ft.Page):
             page.update()
             await asyncio.sleep(0.08)
 
-    page.data = {"эфир": эфир, "выбрать": выбрать, "поле": поле, "ключ": ключ, "пересчитать": пересчитать}
+    page.data = {"эфир": эфир, "выбрать": выбрать, "поле": поле, "ключ": ключ, "пересчитать": пересчитать, "кнопка_экрана": кнопка_экрана}
+    async def выровнять_размер():
+        # заголовок прячется уже после первой установки размера, и его ~47 px достаются содержимому;
+        # повторяем размер, когда окно готово (тем же значением flet ничего бы не отправил — отсюда +1)
+        await asyncio.sleep(0.3)
+        page.window.width, page.window.height = ШИРИНА_ОКНА + 1, ВЫСОТА_ОКНА + 1
+        page.update()
+        await asyncio.sleep(0.05)
+        page.window.width, page.window.height = ШИРИНА_ОКНА, ВЫСОТА_ОКНА
+        page.update()
+
     page.on_close = lambda _: эфир.замолчать()
+    page.run_task(выровнять_размер)
     page.run_task(цикл)
 
 

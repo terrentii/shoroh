@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="фон" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E4EFFF"/>
+    </linearGradient>
+    <radialGradient id="ореол" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0.45" stop-color="#8DB7F5" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#8DB7F5" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="шар" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#C9DFFF"/>
+      <stop offset="1" stop-color="#F2F7FF"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#фон)" stroke="#DCE8FA" stroke-width="1.5"/>
+  <circle cx="64" cy="64" r="44" fill="url(#ореол)"/>
+  <circle cx="64" cy="64" r="40" fill="none" stroke="#8DB7F5" stroke-opacity="0.35" stroke-width="1.5"/>
+  <circle cx="64" cy="64" r="32" fill="none" stroke="#8DB7F5" stroke-opacity="0.6" stroke-width="1.5"/>
+  <circle cx="64" cy="64" r="24" fill="url(#шар)" stroke="#FFFFFF" stroke-width="1.5"/>
+  <g stroke="#5A8FE3" stroke-width="3.2" stroke-linecap="round">
+    <line x1="53" y1="62" x2="53" y2="66"/>
+    <line x1="58.5" y1="57" x2="58.5" y2="71"/>
+    <line x1="64" y1="53" x2="64" y2="75"/>
+    <line x1="69.5" y1="57" x2="69.5" y2="71"/>
+    <line x1="75" y1="62" x2="75" y2="66"/>
+  </g>
+</svg>

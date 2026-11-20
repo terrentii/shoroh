@@ -1,7 +1,6 @@
 { pkgs ? import <nixpkgs> {} }:
 let
-  # portaudio — для sounddevice; остальное — для окна flet (готовый клиент Flutter/GTK)
-  libs = with pkgs; [ portaudio gtk3 at-spi2-core libsecret libepoxy libGL fontconfig ];
+  libs = import ./desktop/libs.nix { inherit pkgs; };
 in
 pkgs.mkShell {
   packages = libs;
