@@ -452,13 +452,16 @@ def main(page: ft.Page):
     ШИРИНА = 260
     бегунок = ft.Container(
         width=ШИРИНА / 2 - 4, height=34, left=4, top=4, border_radius=17, bgcolor="#FFFFFF",
-        shadow=ft.BoxShadow(blur_radius=14, color=прозрачность(0.35, ГОЛУБОЙ), offset=ft.Offset(0, 3)),
-        animate_position=ft.Animation(380, ft.AnimationCurve.EASE_OUT_BACK),
+        # без тени (в зазоре 4 px она читалась как ореол за краем подложки) и кривая без «перелёта»
+        border=ft.Border.all(1, КАЙМА),
+        animate_position=ft.Animation(340, ft.AnimationCurve.EASE_IN_OUT_CUBIC),
     )
     подписи = {}
 
     def вкладка(режим, текст):
-        подписи[режим] = ft.Text(текст, size=13, weight=ft.FontWeight.W_500, color=ТЕКСТ, animate_opacity=250)
+        # приглушаем цветом, а не opacity: полупрозрачный текст рисуется в слое по рамке строки,
+        # и верх заглавной буквы срезается ровной полоской
+        подписи[режим] = ft.Text(текст, size=13, weight=ft.FontWeight.W_500, color=ТЕКСТ if режим == "отправка" else ТИХИЙ)
         return ft.Container(content=подписи[режим], alignment=ft.Alignment.CENTER, width=ШИРИНА / 2, height=42, on_click=lambda _: выбрать(режим))
 
     def выбрать(режим):
@@ -467,7 +470,7 @@ def main(page: ft.Page):
         состояние["режим"] = режим
         бегунок.left = 4 if режим == "отправка" else ШИРИНА / 2
         for имя, подпись in подписи.items():
-            подпись.opacity = 1 if имя == режим else 0.4
+            подпись.color = ТЕКСТ if имя == режим else ТИХИЙ
         панели.content = панель_отправки if режим == "отправка" else панель_приёма
         if режим == "отправка" and эфир.слушает:
             эфир.замолчать()
@@ -475,10 +478,9 @@ def main(page: ft.Page):
         page.update()
 
     переключатель = ft.Container(
-        width=ШИРИНА, height=42, border_radius=21, bgcolor=ДЫМКА,
+        width=ШИРИНА, height=42, border_radius=21, bgcolor=ДЫМКА, clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
         content=ft.Stack([бегунок, ft.Row([вкладка("отправка", "Отправить"), вкладка("приём", "Слушать")], spacing=0)]),
     )
-    подписи["приём"].opacity = 0.4
 
     # --- своя полоса окна: название, место, за которое таскать, и кнопки
     def закрыть(_=None):
