@@ -20,7 +20,22 @@ def test_поток_gpu_даёт_нужный_шум():
     assert abs(10 * np.log10(1 / мощность_шума) - 13.0) < 0.1, мощность_шума
 
 
+
+
+def test_дальний_хвост_оценивается_по_обучению():
+    from cnn import ДАЛЬНИЙ, дальний_хвост
+    from simulator import ХВОСТ, awgn, qpsk_мод
+    from scipy.signal import fftconvolve
+    канал = 0.98 ** np.arange(ХВОСТ) * np.exp(1j * np.arange(ХВОСТ))
+    канал /= np.linalg.norm(канал)
+    символы = qpsk_мод(np.random.default_rng(1).integers(0, 2, 2**15))
+    хвост = дальний_хвост(awgn(fftconvolve(символы, канал)[: символы.size], 30, 2), символы)
+    assert not хвост[:ДАЛЬНИЙ].any()
+    assert np.linalg.norm(хвост[ДАЛЬНИЙ:] - канал[ДАЛЬНИЙ:]) < 0.1 * np.linalg.norm(канал[ДАЛЬНИЙ:])
+
+
 if __name__ == "__main__":
     test_искажение_на_gpu_совпадает_с_numpy()
     test_поток_gpu_даёт_нужный_шум()
+    test_дальний_хвост_оценивается_по_обучению()
     print("ok")
