@@ -10,6 +10,10 @@ from torch import nn
 from simulator import ИСКАЖЕНИЯ, ОТВОДОВ, ПЕРЕДИСКРЕТИЗАЦИЯ, ПОЛОСА, СЦЕНАРИИ, dfe, исказить, ber_приёмника, канал_из_их, mmse, принять, qpsk_демод, qpsk_мод, q_теория
 
 устройство = "cuda" if torch.cuda.is_available() else "cpu"
+import simulator
+
+# «--первый-луч»: каналы обрезаются с первого значимого отсчёта (simulator.ОБРЕЗКА), файлы получают этот суффикс
+СУФФИКС = ""
 ЗАДЕРЖКА = ОТВОДОВ // 4
 ПОТОКОВ, СИМВОЛОВ = 32, 2**16
 ШАГОВ, ПАКЕТ = 60000, 2048
@@ -141,7 +145,7 @@ def сравнить(название, метка, искажение):
     print(название, flush=True)
     модель = обучить(канал, искажение)
     Path("models").mkdir(exist_ok=True)
-    torch.save(модель.state_dict(), f"models/{название}.pt")
+    torch.save(модель.state_dict(), f"models/{название}{СУФФИКС}.pt")
     кривые = {
         "QPSK, CNN": [ber_cnn(модель, канал, искажение, дб) for дб in ШКАЛА_ДБ],
         "QPSK, MMSE (65536 символов обучения)": [ber_сытый(mmse, канал, искажение, дб) for дб in ШКАЛА_ДБ],
@@ -159,15 +163,15 @@ def сравнить(название, метка, искажение):
     plt.title(название)
     plt.grid(which="both", alpha=0.3)
     plt.legend()
-    plt.savefig(f"figures/cnn_{название}.png", dpi=150)
+    plt.savefig(f"figures/cnn_{название}{СУФФИКС}.png", dpi=150)
     plt.close()
     Path("results").mkdir(exist_ok=True)
-    Path(f"results/{название}.json").write_text(json.dumps({к: [float(т) for т in в] for к, в in кривые.items()}, ensure_ascii=False))
+    Path(f"results/{название}{СУФФИКС}.json").write_text(json.dumps({к: [float(т) for т in в] for к, в in кривые.items()}, ensure_ascii=False))
 
 
 def добавить_dfe():
     for название, (метка, искажение, *_) in {**СЦЕНАРИИ, **СЕРИЯ}.items():
-        файл = Path(f"results/{название}.json")
+        файл = Path(f"results/{название}{СУФФИКС}.json")
         if not файл.exists():
             continue
         кривые = json.loads(файл.read_text())
@@ -198,7 +202,7 @@ def нужный_snr(точки, цель=1e-3):
 
 
 def нужные(название):
-    кривые = json.loads(Path(f"results/{название}.json").read_text())
+    кривые = json.loads(Path(f"results/{название}{СУФФИКС}.json").read_text())
     return {имя: нужный_snr(кривые[ключ]) for имя, ключ in ПРИЁМНИКИ.items()}
 
 
@@ -226,18 +230,46 @@ def график_серии():
     ось.grid(alpha=0.3)
     ось.legend(fontsize=8)
     plt.tight_layout()
-    plt.savefig("figures/cnn_серия.png", dpi=150)
+    plt.savefig(f"figures/cnn_серия{СУФФИКС}.png", dpi=150)
+
+
+def классика_серии():
+    """Только классические приёмники (без обучения сети): нужный Eb/N0 при старой и новой обрезке канала."""
+    print("| сценарий | DFE, пик | DFE, первый луч | MMSE, пик | MMSE, первый луч | OFDM, пик | OFDM, первый луч |")
+    print("|---|---|---|---|---|---|---|")
+    итог = {}
+    for название, (метка, искажение, _) in СЕРИЯ.items():
+        строки = {}
+        for обрезка in ("пик", "первый"):
+            simulator.ОБРЕЗКА = обрезка
+            канал = канал_из_их(np.load(f"channels/{метка}.npy"), 192000, 2000)
+            строки[обрезка] = {
+                "DFE": [float(ber_сытый(dfe, канал, искажение, дб)) for дб in ШКАЛА_ДБ],
+                "MMSE": [float(ber_сытый(mmse, канал, искажение, дб)) for дб in ШКАЛА_ДБ],
+                "OFDM": [float(ber_приёмника("OFDM, пилоты", дб, канал, искажение)) for дб in ШКАЛА_ДБ],
+            }
+        итог[название] = строки
+        н = {о: {к: нужный_snr(в) for к, в in строки[о].items()} for о in строки}
+        print(f"| {название} | " + " | ".join(f"{н['пик'][к]:.1f} | {н['первый'][к]:.1f}" for к in ("DFE", "MMSE", "OFDM")) + " |", flush=True)
+    Path("results/классика_первый_луч.json").write_text(json.dumps(итог, ensure_ascii=False))
 
 
 if __name__ == "__main__":
     torch.manual_seed(0)
     np.random.seed(0)
+    if "--первый-луч" in sys.argv:
+        sys.argv.remove("--первый-луч")
+        simulator.ОБРЕЗКА = "первый"
+        СУФФИКС = " (первый луч)"
+    if sys.argv[1:] == ["классика"]:
+        классика_серии()
+        sys.exit()
     if sys.argv[1:] == ["dfe"]:
         добавить_dfe()
         график_серии()
     elif sys.argv[1:] == ["серия"]:
         for название, (метка, искажение, _) in СЕРИЯ.items():
-            if not Path(f"results/{название}.json").exists():
+            if not Path(f"results/{название}{СУФФИКС}.json").exists():
                 сравнить(название, метка, искажение)
         график_серии()
     else:
