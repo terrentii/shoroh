@@ -4,6 +4,7 @@
     python transmit.py rat100 --из-файла           # заново разобрать data/передача_rat100.wav
     python transmit.py rat100 --виртуально         # репетиция без стенда: запись строится из ИХ и модели педали
     python transmit.py сводка                      # таблица и график: живые результаты рядом с виртуальными
+    ... --первый-луч                               # сети, переобученные на полном канале (Э22)
 
 Настройки: чисто, ts100, rat66, rat100 (положения ручек — как в Э9–Э10).
 """
@@ -19,6 +20,7 @@ from scipy.io import wavfile
 from scipy.signal import butter, fftconvolve, sosfiltfilt
 
 import cnn
+import simulator
 from simulator import ИСКАЖЕНИЯ, ОТВОДОВ, ПОЛОСА, dfe, mmse, qpsk_демод, qpsk_мод, q_теория, вверх, вниз, исказить, канал_из_их, рапп
 from sweep import ГРОМКОСТЬ, ДЛИТЕЛЬНОСТЬ, ЧАСТОТА, импульсная, свип, сыграть_и_записать
 
@@ -161,7 +163,7 @@ def разобрать(метка, запись=None, вид="живое"):
     эталон = исказить(символы_, *ИСКАЖЕНИЯ[искажение], НЕСУЩАЯ) if искажение else символы_
     эталон = fftconvolve(эталон, канал)[: эталон.size]
     модель = cnn.Приёмник().to(cnn.устройство)
-    модель.load_state_dict(torch.load(f"models/{сценарий}.pt", map_location=cnn.устройство))
+    модель.load_state_dict(torch.load(f"models/{сценарий}{cnn.СУФФИКС}.pt", map_location=cnn.устройство))
     гсч = np.random.default_rng(0)
     кривые = {"QPSK, CNN (обучена в симуляторе)": [], "QPSK, DFE": [], "QPSK, MMSE": []}
     шкала = [дб for дб in cnn.ШКАЛА_ДБ if добавить_шум(принято, мощность_шума, дб, гсч) is not None]
@@ -181,10 +183,10 @@ def разобрать(метка, запись=None, вид="живое"):
     plt.title(f"{'Живая' if вид == 'живое' else 'Виртуальная'} передача: {сценарий}, дрейф {(дрейф - 1) * 1e6:+.1f} ppm")
     plt.grid(which="both", alpha=0.3)
     plt.legend()
-    plt.savefig(f"figures/{вид}_{метка}.png", dpi=150)
+    plt.savefig(f"figures/{вид}_{метка}{cnn.СУФФИКС}.png", dpi=150)
     plt.close()
     Path("results").mkdir(exist_ok=True)
-    Path(f"results/{вид}_{метка}.json").write_text(json.dumps({"шкала": [float(д) for д in шкала], "дрейф_ppm": (дрейф - 1) * 1e6, "собственный_EbN0": отношение, **{к: [float(т) for т in в] for к, в in кривые.items()}}, ensure_ascii=False))
+    Path(f"results/{вид}_{метка}{cnn.СУФФИКС}.json").write_text(json.dumps({"шкала": [float(д) for д in шкала], "дрейф_ppm": (дрейф - 1) * 1e6, "собственный_EbN0": отношение, **{к: [float(т) for т in в] for к, в in кривые.items()}}, ensure_ascii=False))
 
 
 def проверить_пик(запись):
@@ -212,7 +214,7 @@ def сводка():
     _, оси = plt.subplots(2, 2, figsize=(12, 9), sharex=True, sharey=True)
     for ось, (метка, (сценарий, *_)) in zip(оси.ravel(), НАСТРОЙКИ.items()):
         for вид, стиль in (("живое", "-"), ("виртуальное", "--")):
-            файл = Path(f"results/{вид}_{метка}.json")
+            файл = Path(f"results/{вид}_{метка}{cnn.СУФФИКС}.json")
             if not файл.exists():
                 continue
             д = json.loads(файл.read_text())
@@ -233,6 +235,11 @@ def сводка():
 
 
 if __name__ == "__main__":
+    if "--первый-луч" in sys.argv:
+        # сети, переобученные на полном канале (cnn.py ... --первый-луч, Э22); эталон калибровки — тоже полный канал
+        sys.argv.remove("--первый-луч")
+        simulator.ОБРЕЗКА = "первый"
+        cnn.СУФФИКС = " (первый луч)"
     метка = sys.argv[1]
     if метка == "сводка":
         сводка()
