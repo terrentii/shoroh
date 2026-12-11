@@ -7,7 +7,7 @@ import torch
 import matplotlib.pyplot as plt
 from torch import nn
 
-from simulator import ИСКАЖЕНИЯ, ОТВОДОВ, ПЕРЕДИСКРЕТИЗАЦИЯ, ПОЛОСА, СЦЕНАРИИ, dfe, исказить, ber_приёмника, канал_из_их, mmse, принять, qpsk_демод, qpsk_мод, q_теория
+from simulator import ИСКАЖЕНИЯ, ОТВОДОВ, ПЕРЕДИСКРЕТИЗАЦИЯ, ПОЛОСА, СЦЕНАРИИ, dfe, dfe_длинный, исказить, ber_приёмника, канал_из_их, mmse, принять, qpsk_демод, qpsk_мод, q_теория
 
 устройство = "cuda" if torch.cuda.is_available() else "cpu"
 ЗАДЕРЖКА = ОТВОДОВ // 4
@@ -165,17 +165,17 @@ def сравнить(название, метка, искажение):
     Path(f"results/{название}.json").write_text(json.dumps({к: [float(т) for т in в] for к, в in кривые.items()}, ensure_ascii=False))
 
 
-def добавить_dfe():
+def добавить_кривую(ключ, эквалайзер):
     for название, (метка, искажение, *_) in {**СЦЕНАРИИ, **СЕРИЯ}.items():
         файл = Path(f"results/{название}.json")
         if not файл.exists():
             continue
         кривые = json.loads(файл.read_text())
-        if "QPSK, DFE" not in кривые:
+        if ключ not in кривые:
             канал = канал_из_их(np.load(f"channels/{метка}.npy"), 192000, 2000)
-            кривые["QPSK, DFE"] = [float(ber_сытый(dfe, канал, искажение, дб)) for дб in ШКАЛА_ДБ]
+            кривые[ключ] = [float(ber_сытый(эквалайзер, канал, искажение, дб)) for дб in ШКАЛА_ДБ]
             файл.write_text(json.dumps(кривые, ensure_ascii=False))
-        print(название, [f"{т:.2g}" for т in кривые["QPSK, DFE"]], flush=True)
+        print(название, [f"{т:.2g}" for т in кривые[ключ]], flush=True)
 
 
 def сигнал_искажение(искажение, сигнал):
@@ -233,8 +233,10 @@ if __name__ == "__main__":
     torch.manual_seed(0)
     np.random.seed(0)
     if sys.argv[1:] == ["dfe"]:
-        добавить_dfe()
+        добавить_кривую("QPSK, DFE", dfe)
         график_серии()
+    elif sys.argv[1:] == ["dfe_длинный"]:
+        добавить_кривую("QPSK, DFE длинный", dfe_длинный)
     elif sys.argv[1:] == ["серия"]:
         for название, (метка, искажение, _) in СЕРИЯ.items():
             if not Path(f"results/{название}.json").exists():
