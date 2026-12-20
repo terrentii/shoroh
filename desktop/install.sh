@@ -30,13 +30,18 @@ nix-build -E "let pkgs = import <nixpkgs> {}; in pkgs.symlinkJoin {
   }" -o "$LIBS" > /dev/null
 
 mkdir -p "$(dirname "$LAUNCHER")" "$(dirname "$DESKTOP_FILE")" "$(dirname "$ICON")" "${XDG_STATE_HOME:-$HOME/.local/state}"
+# .venv/bin/python — ссылка на /usr/bin/python3, а он на NixOS зависит от PATH запустившего (из меню может не найтись),
+# поэтому запоминаем настоящий интерпретатор и подключаем пакеты из .venv через PYTHONPATH
+PY="$(readlink -f "$PROJECT/.venv/bin/python")"
+SITE="$(echo "$PROJECT"/.venv/lib/python*/site-packages)"
 cat > "$LAUNCHER" <<EOF
 #!/usr/bin/env bash
 # создано desktop/install.sh — запуск «Шороха» без nix-shell
 export LD_LIBRARY_PATH="$LIBS/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
+export PYTHONPATH="$SITE"
 export FLET_APP_ID=shoroh   # окно получает app_id «shoroh» и связывается с shoroh.desktop (своя иконка в доке)
 cd "$PROJECT"
-exec .venv/bin/python app.py "\$@" >> "\${XDG_STATE_HOME:-\$HOME/.local/state}/shoroh.log" 2>&1
+exec "$PY" app.py "\$@" >> "\${XDG_STATE_HOME:-\$HOME/.local/state}/shoroh.log" 2>&1
 EOF
 chmod +x "$LAUNCHER"
 
